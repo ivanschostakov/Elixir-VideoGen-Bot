@@ -1,0 +1,12 @@
+/.env
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+.idea/
+.pytest_cache/
+.mypy_cache/
+backups/
+logs/
+media/
+*.mp4

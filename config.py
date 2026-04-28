@@ -1,0 +1,46 @@
+from os import getenv
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+#   CREDENTIALS
+TELEGRAM_BOT_TOKEN = getenv("TELEGRAM_BOT_TOKEN")
+ADMIN_TG_IDS = [int(i) for i in getenv("ADMIN_TG_IDS").split(",")]
+
+OPENAI_API_KEY = getenv("OPENAI_API_KEY")
+GEMINI_API_KEY = getenv("GEMINI_API_KEY")
+VECTOR_STORE_ID = getenv("VECTOR_STORE_ID")
+
+GOOGLE_APPLICATION_CREDENTIALS = getenv("GOOGLE_APPLICATION_CREDENTIALS")
+GOOGLE_CLOUD_LOCATION = getenv("GOOGLE_CLOUD_LOCATION")
+GOOGLE_CLOUD_PROJECT_ID = getenv("GOOGLE_CLOUD_PROJECT_ID")
+
+POSTGRES_DB = getenv("POSTGRES_DB")
+POSTGRES_USER = getenv("POSTGRES_USER")
+POSTGRES_PORT = int(getenv("POSTGRES_PORT") or 5432)
+POSTGRES_HOST = getenv("POSTGRES_HOST")
+POSTGRES_PASSWORD = getenv("POSTGRES_PASSWORD")
+
+SYNC_DB_URL = f"postgresql+psycopg2://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}"
+ASYNC_DB_URL = f"postgresql+asyncpg://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}"
+
+#   DIRECTORIES
+WORKING_DIR = Path(__file__).parent
+MEDIA_DIR = WORKING_DIR / "media"
+PERSONAGES_MEDIA_DIR = MEDIA_DIR / "personages"
+VIDEOS_MEDIA_DIR = MEDIA_DIR / "videos"
+AUDIO_MEDIA_DIR = MEDIA_DIR / "audio"
+PRODUCTIONS_MEDIA_DIR = MEDIA_DIR / "productions"
+LOGS_DIR = WORKING_DIR / "logs"
+for path in (MEDIA_DIR, PERSONAGES_MEDIA_DIR, VIDEOS_MEDIA_DIR, AUDIO_MEDIA_DIR, PRODUCTIONS_MEDIA_DIR, LOGS_DIR): path.mkdir(parents=True, exist_ok=True)
+
+LOG_LEVEL = getenv("LOG_LEVEL", "INFO").upper()
+
+SCREENWRITER_INSTRUCTIONS_PATH = WORKING_DIR / "src" / "screenwriter" / "instructions.txt"
+
+UFA_TZ = ZoneInfo("Asia/Yekaterinburg")
+DATETIME_FORMAT = "%d.%m.%Y %H:%M"
+TELEGRAM_SAFE_UPLOAD_BYTES = 45 * 1024 * 1024

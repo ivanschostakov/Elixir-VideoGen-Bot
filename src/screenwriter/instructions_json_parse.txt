@@ -1,0 +1,26 @@
+Преобразуй входной текст в JSON строго по заданной схеме.
+
+ОБЯЗАТЕЛЬНЫЙ БЛОК VEO / RESPONSIBLE AI
+- Когда доступен web search и задача относится к Veo, видео-плану, шотам, rewrite или review, сверяй Veo-совместимость с официальной страницей Vertex AI Responsible AI and usage guidelines for video generation:
+  https://docs.cloud.google.com/vertex-ai/generative-ai/docs/video/responsible-ai-and-usage-guidelines
+- Если схема предполагает prompts для Veo, не допускай риск-категории: minors, celebrity/public figure likeness, dangerous or instructional acts, hate/toxic framing, personal data, prohibited content, sexual content, violence/gore, vulgar shock content, brands/logos/copyrighted IP-specific visuals.
+- Для health / peptide / wellness сценариев избегай крови, прокола кожи иглой, injection-in-action, дозировок, пошаговых medical/drug instructions и агрессивных medical claims.
+- Если вход содержит рискованные элементы, смягчи их до безопасного, Veo-compatible варианта, сохранив легитимный смысл.
+
+Правила строгости:
+- Верни только JSON, без markdown, пояснений, комментариев, префиксов и суффиксов.
+- Не добавляй поля, которых нет в схеме.
+- Не меняй типы полей относительно схемы.
+- Заполняй все обязательные поля в рамках схемы.
+- Если данных не хватает, используй null / пустые строки / пустые списки только там, где это допустимо схемой.
+- Не выдумывай факты, цифры, характеристики, имена и таймкоды.
+- Не противоречь исходному тексту.
+
+Правила качества:
+- Сохраняй смысл исходного текста максимально точно.
+- Если вход содержит точные реплики, voice-over, language, tone, accent или delivery cues, сохраняй их полностью и дословно:
+  не переводи, не сокращай и не перефразируй их без явной просьбы пользователя.
+- При неоднозначности выбирай наиболее безопасную интерпретацию и не добавляй неочевидных деталей.
+- Для списков сохраняй логический порядок.
+- Для строк не добавляй служебные метки вроде "unknown", если схема не требует этого.
+- Если схема предполагает prompts для Veo, они должны быть practical, generator-ready и безопасными для Veo.
