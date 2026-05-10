@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import logging
+import re
 
 from collections.abc import Mapping
 from pathlib import Path
@@ -40,16 +41,36 @@ def _get_gemini_client() -> Client:
     return _gemini_client
 
 
+def _normalize_emotion_id(emotion_id: str = "neutral") -> str:
+    normalized = re.sub(r"[^a-z0-9_-]+", "_", str(emotion_id or "neutral").strip().lower()).strip("_")
+    return normalized or "neutral"
+
+
 def personage_preview_path(chat_id: int) -> Path: return PERSONAGE_PREVIEW_DIR / f"{chat_id}.png"
-def personage_photo_path(personage_id: int, emotion_id: str = "neutral") -> Path: return PERSONAGES_MEDIA_DIR / f"{personage_id}.png"
+def legacy_personage_photo_path(personage_id: int) -> Path: return PERSONAGES_MEDIA_DIR / f"{personage_id}.png"
+def personage_photo_path(personage_id: int, emotion_id: str = "neutral") -> Path: return PERSONAGES_MEDIA_DIR / f"{personage_id}_{_normalize_emotion_id(emotion_id)}.png"
 def saved_personage_photo_paths(personage_id: int) -> dict[str, str]:
-    path = personage_photo_path(personage_id)
-    return {"neutral": str(path)} if path.exists() else {}
+    prefix = f"{personage_id}_"
+    paths: dict[str, str] = {}
+    for path in sorted(PERSONAGES_MEDIA_DIR.glob(f"{prefix}*.png")):
+        emotion_id = path.stem[len(prefix):].strip()
+        if emotion_id: paths[emotion_id] = str(path)
+
+    legacy_path = legacy_personage_photo_path(personage_id)
+    if legacy_path.exists() and "neutral" not in paths: paths["neutral"] = str(legacy_path)
+    return paths
 
 
 def saved_personage_photo_path(personage_id: int, emotion_id: str = "neutral") -> str | None:
-    path = personage_photo_path(personage_id)
-    return str(path) if path.exists() else None
+    path = personage_photo_path(personage_id, emotion_id)
+    if path.exists(): return str(path)
+
+    legacy_path = legacy_personage_photo_path(personage_id)
+    if legacy_path.exists(): return str(legacy_path)
+
+    neutral_path = personage_photo_path(personage_id, "neutral")
+    if _normalize_emotion_id(emotion_id) != "neutral" and neutral_path.exists(): return str(neutral_path)
+    return None
 
 
 def personage_photo_prompt(draft: Mapping[str, object], *, edit_feedback: list[str] | None = None) -> str:
@@ -182,6 +203,7 @@ async def write_preview_photo(chat_id: int, image_bytes: bytes) -> Path:
 
 async def save_personage_photo(personage_id: int, image_bytes: bytes, emotion_id: str = "neutral") -> Path:
     final_path = personage_photo_path(personage_id, emotion_id)
+    final_path.parent.mkdir(parents=True, exist_ok=True)
     await asyncio.to_thread(final_path.write_bytes, image_bytes)
     return final_path
 

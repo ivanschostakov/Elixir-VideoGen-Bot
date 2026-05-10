@@ -109,6 +109,26 @@ async def get_latest_production_run_for_brief(session: AsyncSession, user_id: in
     return result.scalar_one_or_none()
 
 
+async def get_latest_resumable_production_run(session: AsyncSession, user_id: int, *, limit: int = 20) -> ProductionRun | None:
+    query: Select[tuple[ProductionRun]] = (
+        select(ProductionRun)
+        .where(
+            ProductionRun.user_id == user_id,
+            ProductionRun.provider == "veo",
+            ProductionRun.final_asset_id.is_(None),
+            ProductionRun.status.in_(["created", "running", "failed", "review"]),
+        )
+        .order_by(ProductionRun.updated_at.desc(), ProductionRun.id.desc())
+        .limit(limit)
+    )
+    result = await session.execute(query)
+    for run in result.scalars().all():
+        metadata = getattr(run, "provider_metadata_json", None) or {}
+        if isinstance(metadata, dict) and isinstance(metadata.get("veo_checkpoint"), dict):
+            return run
+    return None
+
+
 async def replace_production_run_personages(session: AsyncSession, run_id: int, personage_ids: Sequence[int]) -> list[ProductionRunPersonage]:
     await session.execute(delete(ProductionRunPersonage).where(ProductionRunPersonage.run_id == run_id))
     result: list[ProductionRunPersonage] = []

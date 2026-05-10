@@ -42,6 +42,24 @@ video_root_menu = InlineKeyboardMarkup(inline_keyboard=[
     [main_menu_button],
 ])
 
+
+def video_root_menu_with_resume(run_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="▶️ Продолжить незавершённое", callback_data=f"videos:resume:{run_id}")],
+        [InlineKeyboardButton(text="➕ Новое видео", callback_data="videos:new")],
+        [InlineKeyboardButton(text="🕘 История", callback_data="videos:history")],
+        [main_menu_button],
+    ])
+
+
+def video_resume_menu(run_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="▶️ Продолжить production", callback_data=f"videos:resume:{run_id}")],
+        [InlineKeyboardButton(text="➕ Начать новое видео", callback_data="videos:new")],
+        [InlineKeyboardButton(text="🕘 Открыть историю", callback_data="videos:history")],
+        [main_menu_button],
+    ])
+
 video_script_source_menu = InlineKeyboardMarkup(inline_keyboard=[
     [InlineKeyboardButton(text="📚 Выбрать из существующих", callback_data="videos:script_source:saved")],
     [InlineKeyboardButton(text="📄 Загрузить .txt", callback_data="videos:script_source:upload")],
@@ -177,8 +195,10 @@ def video_history_menu(briefs: list, latest_runs: dict[int, object]) -> InlineKe
     return InlineKeyboardMarkup(inline_keyboard=inline_keyboard)
 
 
-def video_history_brief_menu(brief_id: int, *, has_final_video: bool) -> InlineKeyboardMarkup:
+def video_history_brief_menu(brief_id: int, *, has_final_video: bool, resumable_run_id: int | None = None) -> InlineKeyboardMarkup:
     inline_keyboard: list[list[InlineKeyboardButton]] = []
+    if resumable_run_id is not None:
+        inline_keyboard.append([InlineKeyboardButton(text="▶️ Продолжить незавершённый запуск", callback_data=f"videos:history:continue:{resumable_run_id}")])
     if has_final_video:
         inline_keyboard.append([InlineKeyboardButton(text="▶️ Открыть финал", callback_data=f"videos:history:open:{brief_id}")])
     inline_keyboard.append([InlineKeyboardButton(text="🔁 Новый запуск по брифу", callback_data=f"videos:history:rerun:{brief_id}")])

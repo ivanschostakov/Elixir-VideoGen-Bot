@@ -91,11 +91,26 @@ def personage_to_payload(personage: Personage) -> dict[str, object]:
     }
 
 
+def _personage_emotion_photo_summary(personage: Mapping[str, object]) -> str:
+    raw_paths = personage.get("emotion_photo_paths")
+    if not isinstance(raw_paths, Mapping) or not raw_paths: return ""
+
+    emotion_ids = [str(key).strip() for key in raw_paths.keys() if str(key).strip()]
+    ordered_ids = []
+    if "neutral" in emotion_ids: ordered_ids.append("neutral")
+    ordered_ids.extend(sorted(emotion_id for emotion_id in emotion_ids if emotion_id != "neutral"))
+
+    labels = [bot_enums.PERSONAGE_EMOTION_LABELS.get(emotion_id, emotion_id.replace("_", " ").capitalize()) for emotion_id in ordered_ids]
+    return ", ".join(html.escape(label) for label in labels)
+
+
 def personage_card_text(personage: Mapping[str, object]) -> str:
     lines = ["<b>Карточка персонажа</b>"]
     if personage.get("id") is not None: lines.append(f"<b>ID:</b> <code>{html.escape(str(personage.get('id')))}</code>")
     for field_name in bot_enums.PERSONAGE_FIELD_ORDER: lines.append(f"<b>{bot_enums.PERSONAGE_FIELD_LABELS[field_name]}:</b> {html.escape(display_personage_value(field_name, personage.get(field_name)))}")
-    if personage.get("photo_path"): lines.append("<b>Фото:</b> сохранено")
+    emotion_summary = _personage_emotion_photo_summary(personage)
+    if emotion_summary: lines.append(f"<b>Фото-эмоции:</b> {emotion_summary}")
+    elif personage.get("photo_path"): lines.append("<b>Фото:</b> сохранено")
     return "\n".join(lines)
 
 

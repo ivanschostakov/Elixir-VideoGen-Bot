@@ -10,6 +10,7 @@ from src.database.crud.production import (
     create_production_run,
     get_latest_final_asset_for_brief,
     get_latest_production_run_for_brief,
+    get_latest_resumable_production_run,
     get_production_brief,
     list_production_briefs,
     list_production_runs_for_brief,
@@ -132,6 +133,22 @@ class ProductionCrudTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("production_runs.user_id", query_text)
         self.assertIn("production_runs.brief_id", query_text)
         self.assertIn("LIMIT :param_1", query_text)
+
+    async def test_get_latest_resumable_production_run_requires_checkpoint(self):
+        runs = [
+            SimpleNamespace(id=3, provider_metadata_json={}),
+            SimpleNamespace(id=2, provider_metadata_json={"veo_checkpoint": {"plan": {"scenes": []}}}),
+        ]
+        result = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: runs))
+        session = SimpleNamespace(execute=AsyncMock(return_value=result))
+
+        returned = await get_latest_resumable_production_run(session, 55)
+
+        self.assertIs(returned, runs[1])
+        query_text = str(session.execute.await_args.args[0])
+        self.assertIn("production_runs.user_id", query_text)
+        self.assertIn("production_runs.final_asset_id IS NULL", query_text)
+        self.assertIn("production_runs.provider", query_text)
 
     async def test_replace_production_run_personages_rebuilds_join_rows_in_order(self):
         session = SimpleNamespace(add=Mock(), flush=AsyncMock(), execute=AsyncMock())

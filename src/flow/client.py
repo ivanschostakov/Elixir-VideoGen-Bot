@@ -15,7 +15,7 @@ from google.genai import Client, types
 from google.genai.errors import APIError
 from google.genai.types import GeneratedVideo, GenerateVideosOperation
 
-from config import GOOGLE_CLOUD_LOCATION, GOOGLE_CLOUD_PROJECT_ID, TELEGRAM_SAFE_UPLOAD_BYTES, VIDEOS_MEDIA_DIR
+from config import GOOGLE_CLOUD_LOCATION, GOOGLE_CLOUD_PROJECT_ID, TELEGRAM_SAFE_UPLOAD_BYTES, VEO_OPERATION_TIMEOUT_SECONDS, VIDEOS_MEDIA_DIR
 from src.flow.run_schemas import (
     ContinuityLedger,
     RenderUnit,
@@ -164,14 +164,30 @@ class AsyncFlow:
         video.video_bytes = video_bytes
         return video_bytes
 
-    async def wait_for_operation(self, operation: GenerateVideosOperation, poll_interval_sec: float = 3.0) -> GenerateVideosOperation:
+    async def wait_for_operation(self, operation: GenerateVideosOperation, poll_interval_sec: float = 3.0, timeout_sec: float | None = VEO_OPERATION_TIMEOUT_SECONDS) -> GenerateVideosOperation:
         client = await self._get_client()
         operation_name = getattr(operation, "name", None) or "<unknown-operation>"
-        logger.info("Waiting for Veo operation %s", operation_name)
+        deadline = None
+        loop = asyncio.get_running_loop()
+        started_at = loop.time()
+        if timeout_sec is not None and timeout_sec > 0: deadline = started_at + float(timeout_sec)
+
+        logger.info("Waiting for Veo operation %s timeout_sec=%s", operation_name, timeout_sec)
         while not operation.done:
-            await asyncio.sleep(poll_interval_sec)
-            operation = await client.aio.operations.get(operation=operation)
-        logger.info("Veo operation %s completed", operation_name)
+            remaining = None if deadline is None else deadline - loop.time()
+            if remaining is not None and remaining <= 0: raise RuntimeError(f"Veo operation `{operation_name}` did not finish within {timeout_sec:g} seconds.")
+
+            sleep_for = poll_interval_sec if remaining is None else min(poll_interval_sec, max(0.0, remaining))
+            await asyncio.sleep(sleep_for)
+
+            remaining = None if deadline is None else deadline - loop.time()
+            if remaining is not None and remaining <= 0: raise RuntimeError(f"Veo operation `{operation_name}` did not finish within {timeout_sec:g} seconds.")
+
+            try:
+                if remaining is None: operation = await client.aio.operations.get(operation=operation)
+                else: operation = await asyncio.wait_for(client.aio.operations.get(operation=operation), timeout=remaining)
+            except asyncio.TimeoutError as exc: raise RuntimeError(f"Veo operation `{operation_name}` did not finish within {timeout_sec:g} seconds.") from exc
+        logger.info("Veo operation %s completed in %.1fs", operation_name, loop.time() - started_at)
         return operation
 
     @staticmethod

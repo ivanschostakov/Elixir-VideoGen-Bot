@@ -10,7 +10,8 @@ from config import VIDEOS_MEDIA_DIR
 from src.bot import enums as bot_enums
 from src.bot.helpers.actions import run_with_action
 from src.bot.helpers.debugging import show_veo_plan_debug
-from src.bot.helpers.production_flow import current_production_run_dir, prepare_final_review, persist_file_asset_for_current_run, persist_text_asset_for_current_run, set_run_status_for_current_state
+from src.bot.helpers.production_flow import cleanup_production_run_shots_after_final, current_production_run_dir, load_brief_into_state, prepare_final_review, persist_file_asset_for_current_run, persist_text_asset_for_current_run, set_run_status_for_current_state
+from src.bot.helpers.veo_resume import apply_veo_checkpoint_to_state_data, persist_veo_checkpoint_for_state, veo_checkpoint_from_run
 from src.bot.helpers.veo import (
     build_veo_plan_source,
     character_bibles_from_state,
@@ -24,6 +25,8 @@ from src.bot.helpers.veo import (
 )
 from src.bot.keyboards import user_keyboards
 from src.bot.states import user_states
+from src.database import get_session
+from src.database.crud import get_production_brief, get_production_run
 from src.flow import flow
 from src.flow.run_schemas import ContinuityLedger, ScenePlan, SceneRun, VeoPlanRun, VeoRenderPlan, VeoSceneGenerationMode
 from src.flow.vertex_errors import build_vertex_policy_rewrite_feedback
@@ -75,6 +78,13 @@ def _approved_scene_runs_from_state(state_data: dict) -> list[SceneRun]:
     return result
 
 
+async def _checkpoint_veo_state(message: Message, state: FSMContext):
+    try:
+        await persist_veo_checkpoint_for_state(message, state)
+    except Exception:
+        logger.exception("Failed to persist Veo production checkpoint for chat_id=%s", message.chat.id)
+
+
 async def _send_video_with_fallback(message: Message, *, video_bytes: bytes, filename: str, caption: str, reply_markup, supports_streaming: bool = True, dimensions: dict[str, int] | None = None):
     safe_dimensions = dimensions or {}
     try: return await message.answer_video(video=BufferedInputFile(video_bytes, filename=filename), caption=caption, supports_streaming=supports_streaming, reply_markup=reply_markup, **safe_dimensions)
@@ -116,9 +126,11 @@ async def _send_current_scene_run(message: Message, state: FSMContext, scene_run
 async def _notify_send_error_for_current_scene(message: Message, state: FSMContext, reason: str):
     state_data = await state.get_data()
     state_data["veo_last_generation_issue"] = "send_error"
+    state_data["veo_last_generation_reason"] = reason
     state_data["veo_last_generation_rewrite_feedback"] = None
     await state.set_data(state_data)
     await state.set_state(user_states.CreateVideoForm.review_shot)
+    await _checkpoint_veo_state(message, state)
     return await message.answer(
         "Сцена уже сгенерирована, но Telegram не смог отправить файл.\n\n"
         "Нажмите «Повторить последний фрагмент», и бот попробует дослать уже готовую сцену без новой генерации.\n"
@@ -138,10 +150,12 @@ async def notify_no_video_for_current_scene(message: Message, state: FSMContext,
     logger.warning("No video returned for Veo scene %s/%s: %s", current_index, len(plan.scenes), reason or "без объяснения")
     state_data["veo_current_scene_run"] = None
     state_data["veo_last_generation_issue"] = "no_video"
+    state_data["veo_last_generation_reason"] = reason
     state_data["veo_last_generation_rewrite_feedback"] = None
     await state.set_data(state_data)
     await state.set_state(user_states.CreateVideoForm.review_shot)
     await set_run_status_for_current_state(message, state, status=ProductionRunStatus.FAILED, last_error=reason)
+    await _checkpoint_veo_state(message, state)
     return await message.answer(veo_pending_scene_caption(scene, current_index, len(plan.scenes), reason=reason), reply_markup=user_keyboards.veo_scene_no_video_menu)
 
 
@@ -159,10 +173,12 @@ async def notify_generation_error_for_current_scene(message: Message, state: FSM
 
     state_data["veo_current_scene_run"] = None
     state_data["veo_last_generation_issue"] = "policy_error" if auto_rewrite_feedback else "generation_error"
+    state_data["veo_last_generation_reason"] = reason
     state_data["veo_last_generation_rewrite_feedback"] = auto_rewrite_feedback
     await state.set_data(state_data)
     await state.set_state(user_states.CreateVideoForm.review_shot)
     await set_run_status_for_current_state(message, state, status=ProductionRunStatus.FAILED, last_error=reason)
+    await _checkpoint_veo_state(message, state)
     return await message.answer(
         veo_pending_scene_generation_error_caption(
             scene,
@@ -249,10 +265,12 @@ async def start_veo_generation(message: Message, state: FSMContext):
         "veo_segments_dir": str(session_dir),
         "veo_skipped_indices": [],
         "veo_last_generation_issue": None,
+        "veo_last_generation_reason": None,
         "veo_last_generation_rewrite_feedback": None,
     })
     await state.set_data(state_data)
     await state.set_state(user_states.CreateVideoForm.review_shot)
+    await _checkpoint_veo_state(message, state)
 
     await message.answer(
         f"План готов: {len(plan.scenes)} сцен.\n"
@@ -298,6 +316,7 @@ async def generate_and_send_current_scene(message: Message, state: FSMContext):
     state_data["veo_current_scene_run"] = scene_run
     state_data["veo_current_segment"] = scene_run.render_units[-1].artifact if scene_run.render_units else None
     state_data["veo_last_generation_issue"] = None
+    state_data["veo_last_generation_reason"] = None
     state_data["veo_last_generation_rewrite_feedback"] = None
     await state.set_data(state_data)
     await state.set_state(user_states.CreateVideoForm.review_shot)
@@ -310,6 +329,7 @@ async def generate_and_send_current_scene(message: Message, state: FSMContext):
         mime_type="video/mp4",
         provider_metadata={"scene_id": scene_run.scene.scene_id, "scene_index": scene_run.scene_index},
     )
+    await _checkpoint_veo_state(message, state)
 
     try: return await _send_current_scene_run(message, state, scene_run, total_scenes=len(plan.scenes))
     except TelegramNetworkError as e:
@@ -366,6 +386,14 @@ async def finalize_and_send_veo(message: Message, state: FSMContext):
     )
     dimensions = await flow.probe_video_dimensions_from_path(telegram_final_video_path)
     final_video_dimensions = {} if dimensions is None else {"width": dimensions[0], "height": dimensions[1]}
+    try:
+        await cleanup_production_run_shots_after_final(
+            message,
+            state,
+            keep_paths=[final_video_path, telegram_final_video_path],
+        )
+    except Exception:
+        logger.exception("Failed to cleanup Veo shot intermediates after final video for chat_id=%s", message.chat.id)
     logger.info("Sending final Veo video to Telegram: path=%s size_bytes=%s dimensions=%s", telegram_final_video_path, len(final_video_bytes), final_video_dimensions or "unknown")
     try:
         return await _send_video_with_fallback(
@@ -385,6 +413,86 @@ async def finalize_and_send_veo(message: Message, state: FSMContext):
             f"Файл сохранён локально: <code>{telegram_final_video_path}</code>",
             reply_markup=user_keyboards.main_menu,
         )
+
+
+async def continue_unfinished_veo_run(message: Message, state: FSMContext, run_id: int):
+    async with get_session() as session:
+        run = await get_production_run(session, message.chat.id, int(run_id))
+        if run is None:
+            return await message.answer("Не нашёл этот незавершённый запуск. Откройте историю видео.")
+        brief = await get_production_brief(session, message.chat.id, int(run.brief_id))
+        if brief is None:
+            return await message.answer("Сценарий для этого запуска больше не найден.")
+
+    checkpoint = veo_checkpoint_from_run(run)
+    if checkpoint is None:
+        return await message.answer("У этого запуска нет сохранённой точки продолжения. Запустите новую попытку из истории.")
+
+    try:
+        await load_brief_into_state(state, brief)
+        state_data = await state.get_data()
+        state_data[bot_enums.PRODUCTION_RUN_ID_KEY] = run.id
+        state_data[bot_enums.VIDEO_PROVIDER_KEY] = run.provider
+        state_data[bot_enums.PRODUCTION_FINAL_VIDEO_PATH_KEY] = ""
+        state_data[bot_enums.PRODUCTION_FINAL_CAPTION_KEY] = ""
+        state_data[bot_enums.PRODUCTION_FINAL_ASSET_ID_KEY] = None
+        settings = getattr(run, "settings_json", None) or {}
+        if settings.get("generation_mode"):
+            state_data["veo_generation_mode"] = str(settings.get("generation_mode") or "")
+        apply_veo_checkpoint_to_state_data(state_data, checkpoint)
+        await state.set_data(state_data)
+        await state.set_state(user_states.CreateVideoForm.review_shot)
+    except Exception as exc:
+        logger.exception("Failed to restore Veo checkpoint for run_id=%s chat_id=%s", run_id, message.chat.id)
+        return await message.answer(f"Не удалось восстановить production checkpoint:\n{exc}")
+
+    return await continue_restored_veo_session(message, state)
+
+
+async def continue_restored_veo_session(message: Message, state: FSMContext):
+    state_data = await state.get_data()
+    plan: VeoRenderPlan | None = state_data.get("veo_plan")
+    if plan is None:
+        return await message.answer("Не удалось продолжить: в checkpoint нет Veo-плана.")
+
+    current_index = int(state_data.get("veo_current_scene_index", 1))
+    await message.answer(
+        f"Восстановил незавершённый production: сцена {min(current_index, len(plan.scenes))}/{len(plan.scenes)}."
+    )
+
+    if current_index > len(plan.scenes):
+        return await finalize_and_send_veo(message, state)
+
+    current_scene_run: SceneRun | None = state_data.get("veo_current_scene_run")
+    if current_scene_run is not None:
+        return await _send_current_scene_run(message, state, current_scene_run, total_scenes=len(plan.scenes))
+
+    try:
+        scene = _current_scene(plan, current_index)
+    except Exception as exc:
+        return await message.answer(str(exc))
+
+    last_issue = state_data.get("veo_last_generation_issue")
+    last_reason = str(state_data.get("veo_last_generation_reason") or "").strip() or None
+    if last_issue == "no_video":
+        return await message.answer(
+            veo_pending_scene_caption(scene, current_index, len(plan.scenes), reason=last_reason),
+            reply_markup=user_keyboards.veo_scene_no_video_menu,
+        )
+    if last_issue in {"generation_error", "policy_error"}:
+        return await message.answer(
+            veo_pending_scene_generation_error_caption(
+                scene,
+                current_index,
+                len(plan.scenes),
+                reason=last_reason,
+                auto_rewrite_on_retry=bool(state_data.get("veo_last_generation_rewrite_feedback")),
+            ),
+            reply_markup=user_keyboards.veo_scene_no_video_menu,
+        )
+
+    await message.answer(f"Продолжаю генерацию со сцены {current_index}/{len(plan.scenes)}...")
+    return await generate_and_send_current_scene(message, state)
 
 
 async def apply_veo_feedback_and_regenerate(message: Message, state: FSMContext, feedback_text: str):
@@ -416,6 +524,7 @@ async def apply_veo_feedback_and_regenerate(message: Message, state: FSMContext,
     state_data["veo_last_generation_rewrite_feedback"] = None
     await state.set_data(state_data)
     await state.set_state(user_states.CreateVideoForm.review_shot)
+    await _checkpoint_veo_state(message, state)
     await message.answer(f"Принял правки для сцены {current_index}. Перегенерирую её...")
     return await generate_and_send_current_scene(message, state)
 
@@ -460,6 +569,7 @@ async def approve_veo_shot_and_continue(message: Message, state: FSMContext):
     state_data["veo_last_generation_issue"] = None
     state_data["veo_last_generation_rewrite_feedback"] = None
     await state.set_data(state_data)
+    await _checkpoint_veo_state(message, state)
 
     if next_index > len(plan.scenes):
         await message.answer("Все сцены одобрены. Собираю финальное видео...")
@@ -490,6 +600,7 @@ async def rebuild_veo_current_scene(message: Message, state: FSMContext):
     state_data["veo_last_generation_rewrite_feedback"] = None
     await state.set_data(state_data)
     await state.set_state(user_states.CreateVideoForm.review_shot)
+    await _checkpoint_veo_state(message, state)
     await message.answer(f"Пересобираю сцену {current_index} заново с первого фрагмента...")
     return await generate_and_send_current_scene(message, state)
 
@@ -528,6 +639,7 @@ async def retry_veo_current_shot(message: Message, state: FSMContext):
         state_data["veo_last_generation_rewrite_feedback"] = None
         await state.set_data(state_data)
         await state.set_state(user_states.CreateVideoForm.review_shot)
+        await _checkpoint_veo_state(message, state)
         return await generate_and_send_current_scene(message, state)
 
     if current_scene_run and current_scene_run.scene.generation_mode is VeoSceneGenerationMode.EXTENSION_CHAIN:
@@ -578,6 +690,7 @@ async def retry_veo_current_shot(message: Message, state: FSMContext):
             state_data["veo_current_scene_run"] = updated_scene_run
             state_data["veo_current_segment"] = new_unit.artifact
             await state.set_data(state_data)
+            await _checkpoint_veo_state(message, state)
             return await _send_current_scene_run(message, state, updated_scene_run, total_scenes=len(plan.scenes))
 
     await message.answer(f"Повторяю попытку для сцены {current_index}: пересобираю её целиком...")
@@ -598,6 +711,7 @@ async def downgrade_veo_current_scene(message: Message, state: FSMContext):
     state_data["veo_current_segment"] = None
     await state.set_data(state_data)
     await state.set_state(user_states.CreateVideoForm.review_shot)
+    await _checkpoint_veo_state(message, state)
     await message.answer(f"Сцену {current_index} переключил на сборку по коротким фрагментам. Генерирую её заново...")
     return await generate_and_send_current_scene(message, state)
 
@@ -620,6 +734,7 @@ async def split_veo_current_scene(message: Message, state: FSMContext):
     state_data["veo_current_segment"] = None
     await state.set_data(state_data)
     await state.set_state(user_states.CreateVideoForm.review_shot)
+    await _checkpoint_veo_state(message, state)
     await message.answer(
         f"Сцену {current_index} разделил на две: <code>{first_scene.scene_id}</code> и "
         f"<code>{second_scene.scene_id}</code>. Генерирую первую часть..."
@@ -653,6 +768,7 @@ async def skip_veo_shot_and_continue(message: Message, state: FSMContext):
     state_data["veo_current_scene_index"] = next_index
     state_data["veo_current_index"] = next_index
     await state.set_data(state_data)
+    await _checkpoint_veo_state(message, state)
 
     if next_index > len(plan.scenes):
         await message.answer("Последняя сцена пропущена. Собираю финальное видео из одобренных сцен...")

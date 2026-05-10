@@ -11,6 +11,7 @@ __all__ = [
     "get_personage",
     "get_latest_final_asset_for_brief",
     "get_latest_production_run_for_brief",
+    "get_latest_resumable_production_run",
     "get_personages_by_ids",
     "get_production_brief",
     "get_production_run",

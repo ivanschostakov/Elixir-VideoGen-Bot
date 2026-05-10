@@ -16,12 +16,12 @@ from src.bot.helpers.production_flow import approve_final_video, create_run_from
 from src.bot.helpers.script_prompt import build_script_prompt
 from src.bot.helpers.screens import render_screens_library, screen_card_text, send_screen_script_file
 from src.bot.helpers.veo import clip_preview, parse_veo_reference_caption, veo_reference_images_from_state
-from src.bot.helpers.veo_flow import approve_veo_shot_and_continue, downgrade_veo_current_scene, rebuild_veo_current_scene, retry_veo_current_shot, skip_veo_shot_and_continue
+from src.bot.helpers.veo_flow import approve_veo_shot_and_continue, continue_unfinished_veo_run, downgrade_veo_current_scene, rebuild_veo_current_scene, retry_veo_current_shot, skip_veo_shot_and_continue
 from src.bot.keyboards import user_keyboards
 from src.bot.states import user_states
 from src.bot.texts import user_texts
 from src.database import get_session
-from src.database.crud import create_screen, get_personage, get_production_brief, get_screen
+from src.database.crud import create_screen, get_latest_resumable_production_run, get_personage, get_production_brief, get_screen
 from src.flow.run_schemas import SceneRun, VeoReferenceImageInput, VeoReferenceType, VeoRenderPlan
 from src.screenwriter import screenwriter
 
@@ -51,6 +51,21 @@ def _screen_payload_from_state(state_data: dict[str, object], *, script_text: st
 
 @user_router.message(CommandStart())
 async def handle_user_start(message: Message, state: FSMContext):
+    try:
+        async with get_session() as session:
+            resumable_run = await get_latest_resumable_production_run(session, message.chat.id)
+    except Exception:
+        logger.exception("Failed to check resumable productions for chat_id=%s", message.chat.id)
+        resumable_run = None
+    if resumable_run is not None:
+        await message.answer(
+            "Нашёл незавершённый video production без финального файла.\n\n"
+            "Можно продолжить с сохранённой сцены или начать новое видео.",
+            reply_markup=user_keyboards.video_resume_menu(resumable_run.id),
+        )
+        await _safe_delete_message(message)
+        return None
+
     await message.answer(user_texts.greeting, reply_markup=user_keyboards.user_menu())
     await state.clear()
     await _safe_delete_message(message)
@@ -540,6 +555,13 @@ async def handle_user_call(call: CallbackQuery, state: FSMContext):
             await state.set_data(new_production_state())
             return await _render_video_script_upload_step(call.message, state, edit=True)
 
+        if data[1] == "resume" and len(data) >= 3:
+            try:
+                return await continue_unfinished_veo_run(call.message, state, int(data[2]))
+            except Exception as e:
+                logger.exception("Failed to continue unfinished production for chat_id=%s", call.message.chat.id)
+                return await call.message.answer(f"Ошибка продолжения production:\n{e}")
+
         if data[1] == "history":
             if len(data) == 2:
                 return await render_video_history(call.message, call.message.chat.id)
@@ -547,6 +569,12 @@ async def handle_user_call(call: CallbackQuery, state: FSMContext):
                 return await render_video_history_brief(call.message, call.message.chat.id, int(data[3]))
             if len(data) >= 4 and data[2] == "open":
                 return await send_final_video_from_history(call.message, call.message.chat.id, int(data[3]))
+            if len(data) >= 4 and data[2] == "continue":
+                try:
+                    return await continue_unfinished_veo_run(call.message, state, int(data[3]))
+                except Exception as e:
+                    logger.exception("Failed to continue production from history for chat_id=%s", call.message.chat.id)
+                    return await call.message.answer(f"Ошибка продолжения production:\n{e}")
             if len(data) >= 4 and data[2] == "rerun":
                 async with get_session() as session:
                     brief = await get_production_brief(session, call.message.chat.id, int(data[3]))

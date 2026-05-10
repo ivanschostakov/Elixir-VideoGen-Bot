@@ -1,8 +1,9 @@
 import logging
 import os
 from pathlib import Path
+from logging.handlers import RotatingFileHandler
 
-from config import LOG_LEVEL, LOGS_DIR
+from config import LOG_BACKUP_COUNT, LOG_LEVEL, LOG_MAX_BYTES, LOGS_DIR
 
 
 NOISY_THIRD_PARTY_LOGGERS = (
@@ -23,7 +24,7 @@ class PerLoggerFileHandler(logging.Handler):
         self.logs_dir = Path(logs_dir)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.encoding = encoding
-        self._handlers: dict[str, logging.FileHandler] = {}
+        self._handlers: dict[str, RotatingFileHandler] = {}
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -32,7 +33,7 @@ class PerLoggerFileHandler(logging.Handler):
             handler = self._handlers.get(safe)
             if handler is None:
                 path = self.logs_dir / f"{safe}.log"
-                handler = logging.FileHandler(path, encoding=self.encoding)
+                handler = RotatingFileHandler(path, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUP_COUNT, encoding=self.encoding)
                 handler.setLevel(self.level)  # inherit this handler's level
                 handler.setFormatter(self.formatter)
                 self._handlers[safe] = handler

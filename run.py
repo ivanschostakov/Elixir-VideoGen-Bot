@@ -3,6 +3,9 @@ import logging
 
 
 async def main() -> None:
+    from config import validate_runtime_config
+
+    validate_runtime_config()
     logging.getLogger(__name__).info("Importing Telegram bot runtime")
     from src.bot.main import run_bot
 

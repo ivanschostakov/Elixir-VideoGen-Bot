@@ -54,6 +54,15 @@ AGE_MARKER_CHOICES = {
     "adult_40_plus": "Adult 40+",
 }
 
+PERSONAGE_EMOTION_LABELS = {
+    "neutral": "Нейтрально",
+    "sad": "Грустно",
+    "joyful": "Радостно",
+    "angry": "Злость",
+    "surprised": "Удивление",
+    "thoughtful": "Задумчиво",
+}
+
 PERSONAGE_DRAFT_KEY = "personage_draft"
 PERSONAGE_RETURN_CONTEXT_KEY = "personage_return_context"
 PERSONAGE_RETURN_CONTEXT_LIBRARY = "library"

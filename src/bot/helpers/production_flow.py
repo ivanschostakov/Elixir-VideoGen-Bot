@@ -17,6 +17,7 @@ from src.bot import enums as bot_enums
 from src.bot.helpers.actions import run_with_action
 from src.bot.helpers.production_prompt import build_production_brief_prompt, build_production_brief_rewrite_prompt
 from src.bot.helpers.veo import clip_preview, veo_reference_images_from_state
+from src.bot.helpers.veo_resume import VEO_CHECKPOINT_KEY, production_run_has_veo_checkpoint
 from src.bot.keyboards import user_keyboards
 from src.bot.states import user_states
 from src.database import get_session
@@ -26,6 +27,7 @@ from src.database.crud import (
     create_production_run,
     get_latest_final_asset_for_brief,
     get_latest_production_run_for_brief,
+    get_latest_resumable_production_run,
     get_production_brief,
     get_production_run,
     list_production_assets_for_brief,
@@ -118,11 +120,21 @@ def current_production_run_dir(state_data: Mapping[str, object]) -> Path | None:
 
 
 async def render_video_root(message: Message, *, edit: bool = True):
+    try:
+        async with get_session() as session:
+            resumable_run = await get_latest_resumable_production_run(session, message.chat.id)
+    except Exception:
+        logger.exception("Failed to check resumable productions for chat_id=%s", message.chat.id)
+        resumable_run = None
     responder = message.edit_text if edit else message.answer
     return await responder(
         "Раздел <b>Видео</b>.\n\n"
         "Можно загрузить <code>.txt</code> сценарий для нового Veo-видео или открыть историю запусков.",
-        reply_markup=user_keyboards.video_root_menu,
+        reply_markup=(
+            user_keyboards.video_root_menu_with_resume(resumable_run.id)
+            if resumable_run is not None
+            else user_keyboards.video_root_menu
+        ),
     )
 
 
@@ -168,10 +180,15 @@ async def render_video_history_brief(message: Message, user_id: int, brief_id: i
             return await render_video_history(message, user_id, edit=edit)
         latest_run = await get_latest_production_run_for_brief(session, user_id, brief_id)
         final_asset = await get_latest_final_asset_for_brief(session, brief_id)
+    resumable_run_id = latest_run.id if production_run_has_veo_checkpoint(latest_run) else None
     responder = message.edit_text if edit else message.answer
     return await responder(
         production_brief_summary(brief, latest_run),
-        reply_markup=user_keyboards.video_history_brief_menu(brief.id, has_final_video=final_asset is not None),
+        reply_markup=user_keyboards.video_history_brief_menu(
+            brief.id,
+            has_final_video=final_asset is not None,
+            resumable_run_id=resumable_run_id,
+        ),
     )
 
 
@@ -751,6 +768,56 @@ async def prepare_final_review(message: Message, state: FSMContext, *, video_pat
     )
     await state.set_state(user_states.CreateVideoForm.final_review)
     return asset
+
+
+async def cleanup_production_run_shots_after_final(
+    message: Message,
+    state: FSMContext,
+    *,
+    keep_paths: Sequence[str | Path],
+):
+    state_data = await state.get_data()
+    brief_id = state_data.get(bot_enums.PRODUCTION_BRIEF_ID_KEY)
+    run_id = state_data.get(bot_enums.PRODUCTION_RUN_ID_KEY)
+    if not brief_id or not run_id:
+        return None
+
+    run_dir = production_run_dir(int(brief_id), int(run_id))
+    keep_resolved = {Path(path).resolve() for path in keep_paths if path}
+
+    def _cleanup_files():
+        if not run_dir.exists():
+            return
+        for path in run_dir.rglob("*"):
+            if not (path.is_file() or path.is_symlink()):
+                continue
+            try:
+                if path.resolve() not in keep_resolved:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Failed to delete production intermediate file: %s", path)
+        directories = [path for path in run_dir.rglob("*") if path.is_dir()]
+        for path in sorted(directories, key=lambda item: len(item.parts), reverse=True):
+            try:
+                path.rmdir()
+            except OSError:
+                continue
+
+    await asyncio.to_thread(_cleanup_files)
+
+    async with get_session() as session:
+        await session.execute(
+            delete(ProductionAsset).where(
+                ProductionAsset.run_id == int(run_id),
+                ProductionAsset.asset_kind == ProductionAssetKind.VEO_SCENE_VIDEO.value,
+            )
+        )
+        run = await get_production_run(session, message.chat.id, int(run_id))
+        if run is None:
+            return None
+        metadata = dict(getattr(run, "provider_metadata_json", None) or {})
+        metadata.pop(VEO_CHECKPOINT_KEY, None)
+        return await update_production_run(session, run, provider_metadata_json=metadata)
 
 
 async def approve_final_video(message: Message, state: FSMContext):

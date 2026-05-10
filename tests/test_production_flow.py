@@ -1,5 +1,7 @@
 import unittest
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -226,6 +228,51 @@ class ProductionFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(brief, updated_brief)
         self.assertEqual(update_brief_mock.await_args.kwargs["status"], "ready")
         self.assertEqual(state.data[bot_enums.PRODUCTION_BRIEF_STATUS_KEY], "ready")
+
+    async def test_cleanup_production_run_shots_after_final_keeps_only_final_files(self):
+        state = _FakeState(
+            data={
+                **production_flow.new_production_state(),
+                bot_enums.PRODUCTION_BRIEF_ID_KEY: 10,
+                bot_enums.PRODUCTION_RUN_ID_KEY: 20,
+            }
+        )
+        message = _message()
+        session = SimpleNamespace(execute=AsyncMock())
+        run = SimpleNamespace(provider_metadata_json={"veo_checkpoint": {"plan": {}}, "keep": "yes"})
+
+        with TemporaryDirectory() as tmp_dir:
+            media_dir = Path(tmp_dir) / "productions"
+            run_dir = media_dir / "10" / "20"
+            final_path = run_dir / "final_stitched.mp4"
+            telegram_path = run_dir / "final_stitched.telegram.mp4"
+            scene_copy_path = run_dir / "scene_01.mp4"
+            segment_path = run_dir / "scene_1" / "segment_01_variant_01.mp4"
+            checkpoint_path = run_dir / "checkpoint" / "ledger" / "last_approved_frame.png"
+            for path in (final_path, telegram_path, scene_copy_path, segment_path, checkpoint_path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(path.name.encode())
+
+            with patch("src.bot.helpers.production_flow.PRODUCTIONS_MEDIA_DIR", media_dir), \
+                 patch("src.bot.helpers.production_flow.get_session", _session_factory(session)), \
+                 patch("src.bot.helpers.production_flow.get_production_run", AsyncMock(return_value=run)), \
+                 patch("src.bot.helpers.production_flow.update_production_run", AsyncMock(return_value=run)) as update_run_mock:
+                await production_flow.cleanup_production_run_shots_after_final(
+                    message,
+                    state,
+                    keep_paths=[final_path, telegram_path],
+                )
+
+            self.assertTrue(final_path.exists())
+            self.assertTrue(telegram_path.exists())
+            self.assertFalse(scene_copy_path.exists())
+            self.assertFalse(segment_path.exists())
+            self.assertFalse(checkpoint_path.exists())
+            self.assertFalse((run_dir / "scene_1").exists())
+            self.assertFalse((run_dir / "checkpoint").exists())
+
+        session.execute.assert_awaited_once()
+        self.assertEqual(update_run_mock.await_args.kwargs["provider_metadata_json"], {"keep": "yes"})
 
 
 if __name__ == "__main__":
