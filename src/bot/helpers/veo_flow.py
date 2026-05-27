@@ -382,7 +382,7 @@ async def finalize_and_send_veo(message: Message, state: FSMContext):
         state,
         video_path=final_video_path,
         caption=caption,
-        provider_metadata={"scene_count": len(plan_run.scene_runs)},
+        provider_metadata={"scene_count": len(plan_run.scene_runs), "telegram_file_path": str(telegram_final_video_path)},
     )
     dimensions = await flow.probe_video_dimensions_from_path(telegram_final_video_path)
     final_video_dimensions = {} if dimensions is None else {"width": dimensions[0], "height": dimensions[1]}
