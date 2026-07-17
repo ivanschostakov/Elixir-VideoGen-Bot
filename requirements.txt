@@ -47,3 +47,4 @@ typing_extensions==4.15.0
 urllib3==2.6.3
 websockets==15.0.1
 yarl==1.22.0
+aiohttp-socks>=0.9,<1.0

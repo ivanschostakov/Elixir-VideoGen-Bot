@@ -34,6 +34,16 @@ def _parse_admin_tg_ids(raw_value: str | None) -> list[int]:
 
 #   CREDENTIALS
 TELEGRAM_BOT_TOKEN = _env("TELEGRAM_BOT_TOKEN")
+TELEGRAM_PROXY_URL = (
+    _env("TELEGRAM_PROXY_URL")
+    or _env("TELEGRAM_PROXY")
+    or _env("HTTPS_PROXY")
+    or _env("HTTP_PROXY")
+    or _env("ALL_PROXY")
+    or _env("https_proxy")
+    or _env("http_proxy")
+    or _env("all_proxy")
+)
 ADMIN_TG_IDS = _parse_admin_tg_ids(_env("ADMIN_TG_IDS"))
 
 OPENAI_API_KEY = _env("OPENAI_API_KEY")
