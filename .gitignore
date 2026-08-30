@@ -1,5 +1,7 @@
 /.env
+!.env.example
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 .DS_Store
@@ -10,3 +12,8 @@ backups/
 logs/
 media/
 *.mp4
+*.session
+*.session-journal
+credentials*.json
+*service-account*.json
+.vscode/

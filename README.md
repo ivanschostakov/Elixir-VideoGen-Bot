@@ -1,4 +1,4 @@
-# veo3-flow
+# Elixir VideoGen Bot
 
 Telegram-first бот для AI-видеопродакшна.
 
@@ -73,13 +73,19 @@ Telegram-first бот для AI-видеопродакшна.
 ### 1. Подготовить окружение
 
 ```bash
-cd /Users/paylakurusyan/Desktop/pythonProjects/veo3-flow
+cd /path/to/Elixir-VideoGen-Bot
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
 ### 2. Создать `.env`
+
+Скопируйте безопасный шаблон и заполните только локальную копию:
+
+```bash
+cp .env.example .env
+```
 
 Минимальный пример:
 
@@ -142,7 +148,7 @@ LOG_LEVEL=INFO
 После настройки `.env` примените миграции:
 
 ```bash
-cd /Users/paylakurusyan/Desktop/pythonProjects/veo3-flow
+cd /path/to/Elixir-VideoGen-Bot
 source .venv/bin/activate
 .venv/bin/python -m alembic upgrade head
 ```
@@ -158,7 +164,7 @@ source .venv/bin/activate
 ## Запуск
 
 ```bash
-cd /Users/paylakurusyan/Desktop/pythonProjects/veo3-flow
+cd /path/to/Elixir-VideoGen-Bot
 source .venv/bin/activate
 .venv/bin/python run.py
 ```
@@ -209,13 +215,13 @@ ffprobe -version
 Быстрые команды:
 
 ```bash
-cd /Users/paylakurusyan/Desktop/pythonProjects/veo3-flow
+cd /path/to/Elixir-VideoGen-Bot
 source .venv/bin/activate
 export PYTHONPATH=.
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Отдельная заметка по тестам лежит в [TESTING.md](/Users/paylakurusyan/Desktop/pythonProjects/veo3-flow/TESTING.md).
+Отдельная заметка по тестам лежит в [TESTING.md](TESTING.md).
 
 ## Типовые проблемы
 
